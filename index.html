@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🤖 Labirinto de Comandos — Programação nas Escolas</title>
+
+  <!-- React, ReactDOM e Babel via CDN — sem instalação necessária -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+      min-height: 100vh;
+      font-family: 'Courier New', monospace;
+      color: #e0e0ff;
+    }
+
+    @keyframes shake {
+      0%,100% { transform: translateX(0); }
+      20%      { transform: translateX(-5px); }
+      40%      { transform: translateX(5px); }
+      60%      { transform: translateX(-4px); }
+      80%      { transform: translateX(4px); }
+    }
+    @keyframes pulse {
+      0%,100% { transform: scale(1); }
+      50%      { transform: scale(1.2); }
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Loading screen */
+    #loading {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+      z-index: 999;
+      gap: 16px;
+      transition: opacity 0.4s ease;
+    }
+    #loading .spinner {
+      width: 40px; height: 40px;
+      border: 3px solid rgba(126,232,250,0.2);
+      border-top-color: #7ee8fa;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    #loading p {
+      font-size: 13px; letter-spacing: 4px;
+      color: #7ee8fa; text-transform: uppercase;
+    }
+
+    button { font-family: 'Courier New', monospace; }
+    button:not(:disabled):hover { opacity: 0.85; transform: translateY(-1px); }
+
+    .cell-wall-pattern {
+      position: absolute; inset: 0;
+      background: repeating-linear-gradient(
+        45deg,
+        rgba(255,255,255,0.03) 0px,
+        rgba(255,255,255,0.03) 2px,
+        transparent 2px,
+        transparent 8px
+      );
+    }
+
+    .robot-emoji {
+      display: inline-block;
+      transition: transform 0.3s ease;
+      filter: drop-shadow(0 0 6px rgba(126,232,250,0.8));
+    }
+    .goal-emoji {
+      animation: pulse 1.2s ease-in-out infinite;
+      filter: drop-shadow(0 0 8px gold);
+    }
+    .shake {
+      animation: shake 0.4s ease;
+    }
+    .fade-in {
+      animation: fadeIn 0.4s ease;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Tela de loading enquanto o Babel compila -->
+  <div id="loading">
+    <div class="spinner"></div>
+    <p>Carregando simulador...</p>
+  </div>
+
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useRef } = React;
+
+    /* ─── Constantes ─────────────────────────────────────────── */
+    const CELL = { EMPTY: 0, WALL: 1, START: 2, GOAL: 3 };
+    const DIR  = { UP: 0, RIGHT: 1, DOWN: 2, LEFT: 3 };
+
+    const DIR_ARROWS = ["⬆️","➡️","⬇️","⬅️"];
+    const DIR_DELTA  = [[-1,0],[0,1],[1,0],[0,-1]];
+    const DIR_NAMES  = ["Cima","Direita","Baixo","Esquerda"];
+
+    const LEVELS = [
+      {
+        id: 1,
+        title: "Nível 1 — Caminho Direto",
+        grid: [
+          [1,1,1,1,1,1,1],
+          [1,2,0,0,0,3,1],
+          [1,1,1,1,1,1,1],
+        ],
+        start: { r:1, c:1, dir: DIR.RIGHT },
+        hint: "Tente ir 4 vezes para Frente!",
+      },
+      {
+        id: 2,
+        title: "Nível 2 — Primeira Curva",
+        grid: [
+          [1,1,1,1,1,1,1],
+          [1,2,0,0,1,1,1],
+          [1,1,1,0,1,1,1],
+          [1,1,1,0,0,3,1],
+          [1,1,1,1,1,1,1],
+        ],
+        start: { r:1, c:1, dir: DIR.RIGHT },
+        hint: "Frente, Frente, Direita, Frente, Direita, Frente, Frente",
+      },
+      {
+        id: 3,
+        title: "Nível 3 — Labirinto",
+        grid: [
+          [1,1,1,1,1,1,1,1,1],
+          [1,2,0,1,0,0,0,0,1],
+          [1,1,0,1,0,1,1,0,1],
+          [1,0,0,0,0,1,0,0,1],
+          [1,0,1,1,1,1,0,1,1],
+          [1,0,0,0,0,0,0,3,1],
+          [1,1,1,1,1,1,1,1,1],
+        ],
+        start: { r:1, c:1, dir: DIR.DOWN },
+        hint: "Explore! Lembre-se que você pode girar antes de avançar.",
+      },
+    ];
+
+    const MESSAGES_WALL = [
+      "🤖 Bum! O robô bateu na parede. Parece que há um obstáculo nessa direção. Tente um caminho diferente!",
+      "🧱 Ops! Existe uma parede bloqueando o caminho. Lembre-se: verifique se há um desvio antes de avançar!",
+      "💥 Colisão com parede! Algoritmos precisam prever obstáculos. Que tal tentar girar antes de avançar?",
+    ];
+    const MESSAGES_BOUNDS = [
+      "🌍 O robô tentou sair do labirinto! Fique dentro dos limites do mapa.",
+      "🚫 Fora dos limites! O robô não pode andar por aí. Reveja sua sequência!",
+    ];
+    const MESSAGES_WRONG = [
+      "📍 O robô seguiu todos os comandos, mas não chegou ao objetivo. Será que falta algum passo?",
+      "🔍 Sequência executada! Mas o destino ainda não foi alcançado. Analise onde o robô parou e ajuste.",
+      "🗺️ Quase lá! O robô terminou os comandos em outro lugar. Tente adicionar ou mudar alguns passos.",
+    ];
+    const MESSAGES_WIN = [
+      "🎉 INCRÍVEL! O robô chegou ao objetivo! Seu algoritmo funcionou perfeitamente!",
+      "🏆 PARABÉNS! Sequência perfeita! Você é um(a) programador(a) de primeira!",
+      "✨ ALGORITMO CAMPEÃO! O robô seguiu suas instruções e chegou lá. Muito bem!",
+    ];
+
+    function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+    function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    /* ─── Componente principal ───────────────────────────────── */
+    function LabirintoDeComandos() {
+      const [levelIdx,  setLevelIdx]  = useState(0);
+      const [sequence,  setSequence]  = useState([]);
+      const [robotPos,  setRobotPos]  = useState(null);
+      const [running,   setRunning]   = useState(false);
+      const [step,      setStep]      = useState(-1);
+      const [status,    setStatus]    = useState(null);
+      const [message,   setMessage]   = useState("");
+      const [showHint,  setShowHint]  = useState(false);
+      const [shakeCell, setShakeCell] = useState(null); // {r,c}
+      const [trail,     setTrail]     = useState([]);
+
+      const level = LEVELS[levelIdx];
+
+      /* Calcula tamanho de célula responsivo */
+      const COLS      = level.grid[0].length;
+      const ROWS      = level.grid.length;
+      const CELL_SIZE = Math.min(56, Math.floor(300 / Math.max(COLS, ROWS)));
+
+      const resetLevel = useCallback(() => {
+        setSequence([]);
+        setRobotPos({ r: level.start.r, c: level.start.c, dir: level.start.dir });
+        setRunning(false);
+        setStep(-1);
+        setStatus(null);
+        setMessage("");
+        setShowHint(false);
+        setShakeCell(null);
+        setTrail([]);
+      }, [level]);
+
+      useEffect(() => { resetLevel(); }, [resetLevel]);
+
+      /* Remove loading screen na primeira renderização */
+      useEffect(() => {
+        const el = document.getElementById("loading");
+        if (el) {
+          el.style.opacity = "0";
+          setTimeout(() => el.remove(), 400);
+        }
+      }, []);
+
+      function addCmd(cmd) {
+        if (running || sequence.length >= 20) return;
+        setSequence(s => [...s, cmd]);
+      }
+
+      function removeCmd(i) {
+        if (running) return;
+        setSequence(s => s.filter((_, idx) => idx !== i));
+      }
+
+      async function execute() {
+        if (running || sequence.length === 0) return;
+        setRunning(true);
+        setStatus(null);
+        setMessage("");
+        setTrail([]);
+        setShakeCell(null);
+
+        let pos = { r: level.start.r, c: level.start.c, dir: level.start.dir };
+        const trailPath = [{ r: pos.r, c: pos.c }];
+
+        for (let i = 0; i < sequence.length; i++) {
+          setStep(i);
+          await sleep(380);
+
+          const cmd = sequence[i];
+          let newPos = { ...pos };
+
+          if (cmd === "F") {
+            const [dr, dc] = DIR_DELTA[pos.dir];
+            const nr = pos.r + dr, nc = pos.c + dc;
+
+            if (nr < 0 || nr >= level.grid.length || nc < 0 || nc >= level.grid[0].length) {
+              setShakeCell({ r: pos.r, c: pos.c });
+              await sleep(500);
+              setMessage(pick(MESSAGES_BOUNDS));
+              setStatus("fail");
+              setRunning(false);
+              setStep(-1);
+              return;
+            }
+            if (level.grid[nr][nc] === CELL.WALL) {
+              setShakeCell({ r: pos.r, c: pos.c });
+              await sleep(500);
+              setMessage(pick(MESSAGES_WALL));
+              setStatus("fail");
+              setRunning(false);
+              setStep(-1);
+              return;
+            }
+            newPos = { ...pos, r: nr, c: nc };
+
+          } else if (cmd === "L") {
+            newPos = { ...pos, dir: (pos.dir + 3) % 4 };
+          } else if (cmd === "R") {
+            newPos = { ...pos, dir: (pos.dir + 1) % 4 };
+          }
+
+          pos = newPos;
+          trailPath.push({ r: pos.r, c: pos.c });
+          setRobotPos({ ...pos });
+          setTrail([...trailPath]);
+        }
+
+        await sleep(300);
+        setStep(-1);
+        setRunning(false);
+
+        const goalFound = level.grid.some((row, ri) =>
+          row.some((cell, ci) => cell === CELL.GOAL && ri === pos.r && ci === pos.c)
+        );
+
+        if (goalFound) {
+          setStatus("win");
+          setMessage(pick(MESSAGES_WIN));
+        } else {
+          setStatus("fail");
+          setMessage(pick(MESSAGES_WRONG));
+        }
+      }
+
+      /* ── Render ────────────────────────────────────────────── */
+      return (
+        <div style={{
+          minHeight: "100vh",
+          display: "flex", flexDirection: "column",
+          alignItems: "center",
+          padding: "24px 16px",
+        }}>
+
+          {/* ── Header ── */}
+          <div style={{ textAlign: "center", marginBottom: 24 }}>
+            <div style={{
+              fontSize: 12, letterSpacing: 6, color: "#7ee8fa",
+              textTransform: "uppercase", marginBottom: 6,
+            }}>
+              Programação nas Escolas
+            </div>
+            <h1 style={{
+              fontSize: 26, fontWeight: 900, margin: 0,
+              background: "linear-gradient(90deg, #7ee8fa, #eec0c6)",
+              WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent",
+              letterSpacing: 2,
+            }}>
+              🤖 Labirinto de Comandos
+            </h1>
+            <div style={{ fontSize: 13, color: "#a0a0c0", marginTop: 6 }}>
+              {level.title}
+            </div>
+          </div>
+
+          {/* ── Seletor de nível ── */}
+          <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
+            {LEVELS.map((l, i) => (
+              <button
+                key={i}
+                onClick={() => setLevelIdx(i)}
+                disabled={running}
+                style={{
+                  padding: "6px 18px", borderRadius: 20,
+                  border: `2px solid ${levelIdx === i ? "#7ee8fa" : "#444466"}`,
+                  background: levelIdx === i ? "rgba(126,232,250,0.15)" : "transparent",
+                  color: levelIdx === i ? "#7ee8fa" : "#666688",
+                  cursor: running ? "not-allowed" : "pointer",
+                  fontSize: 12, transition: "all 0.2s",
+                }}
+              >
+                N{l.id}
+              </button>
+            ))}
+          </div>
+
+          {/* ── Layout principal ── */}
+          <div style={{
+            display: "flex", flexWrap: "wrap", gap: 24,
+            justifyContent: "center", width: "100%", maxWidth: 780,
+          }}>
+
+            {/* ── Grid do labirinto ── */}
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <div style={{
+                padding: 10, borderRadius: 14,
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(126,232,250,0.2)",
+                boxShadow: "0 0 40px rgba(126,232,250,0.07)",
+              }}>
+                {level.grid.map((row, ri) => (
+                  <div key={ri} style={{ display: "flex" }}>
+                    {row.map((cell, ci) => {
+                      const isRobot   = robotPos && robotPos.r === ri && robotPos.c === ci;
+                      const isGoal    = cell === CELL.GOAL;
+                      const isWall    = cell === CELL.WALL;
+                      const isTrail   = trail.some(t => t.r === ri && t.c === ci) && !isRobot && !isWall;
+                      const isShaking = shakeCell && shakeCell.r === ri && shakeCell.c === ci;
+
+                      return (
+                        <div
+                          key={ci}
+                          className={isShaking ? "shake" : ""}
+                          style={{
+                            width: CELL_SIZE, height: CELL_SIZE,
+                            display: "flex", alignItems: "center", justifyContent: "center",
+                            background: isWall
+                              ? "linear-gradient(135deg, #1a1a3a, #252550)"
+                              : isTrail
+                              ? "rgba(126,232,250,0.07)"
+                              : "rgba(255,255,255,0.02)",
+                            border: isWall
+                              ? "1px solid #3a3a6a"
+                              : "1px solid rgba(255,255,255,0.05)",
+                            borderRadius: 4,
+                            fontSize: CELL_SIZE * 0.52,
+                            position: "relative", overflow: "hidden",
+                            transition: "background 0.3s",
+                          }}
+                        >
+                          {isWall && <div className="cell-wall-pattern" />}
+
+                          {isTrail && !isRobot && (
+                            <div style={{
+                              width: 6, height: 6, borderRadius: "50%",
+                              background: "rgba(126,232,250,0.35)",
+                            }} />
+                          )}
+
+                          {isRobot && (
+                            <span
+                              className="robot-emoji"
+                              style={{ transform: `rotate(${robotPos.dir * 90}deg)` }}
+                            >
+                              🤖
+                            </span>
+                          )}
+
+                          {!isRobot && isGoal && (
+                            <span className="goal-emoji">🏆</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ marginTop: 10, fontSize: 11, color: "#555577", textAlign: "center" }}>
+                Robô olha para: {DIR_NAMES[robotPos?.dir ?? level.start.dir]}&nbsp;
+                {DIR_ARROWS[robotPos?.dir ?? level.start.dir]}
+              </div>
+            </div>
+
+            {/* ── Painel de controle ── */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 240, maxWidth: 300 }}>
+
+              {/* Botões de comando */}
+              <div style={{
+                padding: 16, borderRadius: 12,
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(126,232,250,0.15)",
+              }}>
+                <div style={{
+                  fontSize: 10, letterSpacing: 3, color: "#7ee8fa",
+                  textTransform: "uppercase", marginBottom: 12,
+                }}>
+                  Comandos
+                </div>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  {[
+                    { cmd: "L", label: "⬅ Esquerda", color: "#eec0c6" },
+                    { cmd: "F", label: "⬆ Frente",   color: "#7ee8fa" },
+                    { cmd: "R", label: "Direita ➡",  color: "#c6eec0" },
+                  ].map(({ cmd, label, color }) => (
+                    <button
+                      key={cmd}
+                      onClick={() => addCmd(cmd)}
+                      disabled={running || sequence.length >= 20}
+                      style={{
+                        padding: "10px 12px", borderRadius: 8,
+                        border: `1.5px solid ${color}44`,
+                        background: `${color}18`,
+                        color, cursor: "pointer", fontSize: 13, fontWeight: 700,
+                        flex: cmd === "F" ? "0 0 100%" : "1",
+                        textAlign: "center", transition: "all 0.15s",
+                        opacity: running ? 0.5 : 1,
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Sequência montada */}
+              <div style={{
+                padding: 16, borderRadius: 12, minHeight: 95,
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(126,232,250,0.15)",
+              }}>
+                <div style={{
+                  fontSize: 10, letterSpacing: 3, color: "#7ee8fa",
+                  textTransform: "uppercase", marginBottom: 10,
+                  display: "flex", justifyContent: "space-between",
+                }}>
+                  <span>Sequência ({sequence.length}/20)</span>
+                  {sequence.length > 0 && !running && (
+                    <span
+                      style={{ cursor: "pointer", color: "#ff7777", letterSpacing: 0 }}
+                      onClick={() => setSequence([])}
+                    >
+                      ✕ Limpar
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 5, minHeight: 36 }}>
+                  {sequence.length === 0 && (
+                    <span style={{ color: "#444466", fontSize: 12, alignSelf: "center" }}>
+                      Adicione comandos acima...
+                    </span>
+                  )}
+                  {sequence.map((cmd, i) => {
+                    const active = step === i;
+                    return (
+                      <span
+                        key={i}
+                        onClick={() => removeCmd(i)}
+                        title="Clique para remover"
+                        style={{
+                          padding: "4px 9px", borderRadius: 6,
+                          background: active ? "rgba(126,232,250,0.35)" : "rgba(126,232,250,0.1)",
+                          border: `1.5px solid ${active ? "#7ee8fa" : "rgba(126,232,250,0.2)"}`,
+                          color: "#7ee8fa", fontSize: 13, fontWeight: 700,
+                          cursor: running ? "default" : "pointer",
+                          transform: active ? "scale(1.18)" : "scale(1)",
+                          transition: "all 0.2s",
+                          boxShadow: active ? "0 0 10px rgba(126,232,250,0.45)" : "none",
+                          display: "inline-block",
+                        }}
+                      >
+                        {cmd === "F" ? "⬆" : cmd === "L" ? "⬅" : "➡"}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Executar / Reset */}
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  onClick={execute}
+                  disabled={running || sequence.length === 0}
+                  style={{
+                    flex: 2, padding: "13px 0", borderRadius: 10, border: "none",
+                    background: (running || sequence.length === 0)
+                      ? "#2a2a4a"
+                      : "linear-gradient(90deg, #7ee8fa, #6ec6e8)",
+                    color: (running || sequence.length === 0) ? "#555577" : "#0f0c29",
+                    cursor: (running || sequence.length === 0) ? "not-allowed" : "pointer",
+                    fontSize: 14, fontWeight: 900, letterSpacing: 1,
+                    transition: "all 0.2s",
+                  }}
+                >
+                  {running ? "⏳ Executando..." : "▶ Executar"}
+                </button>
+
+                <button
+                  onClick={resetLevel}
+                  disabled={running}
+                  style={{
+                    flex: 1, padding: "13px 0", borderRadius: 10,
+                    border: "1.5px solid #444466", background: "transparent",
+                    color: "#666688",
+                    cursor: running ? "not-allowed" : "pointer",
+                    fontSize: 14, transition: "all 0.2s",
+                  }}
+                >
+                  ↺ Reset
+                </button>
+              </div>
+
+              {/* Dica */}
+              <div>
+                <button
+                  onClick={() => setShowHint(h => !h)}
+                  style={{
+                    background: "transparent", border: "none",
+                    color: "#555577", cursor: "pointer", fontSize: 12,
+                    textDecoration: "underline",
+                  }}
+                >
+                  {showHint ? "🙈 Esconder dica" : "💡 Ver dica"}
+                </button>
+                {showHint && (
+                  <div style={{
+                    marginTop: 8, padding: "10px 14px", borderRadius: 8,
+                    background: "rgba(238,192,198,0.08)",
+                    border: "1px dashed rgba(238,192,198,0.3)",
+                    fontSize: 12, color: "#eec0c6", lineHeight: 1.7,
+                  }}>
+                    {level.hint}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ── Mensagem de feedback ── */}
+          {message && (
+            <div
+              className="fade-in"
+              style={{
+                marginTop: 24, maxWidth: 520, width: "100%",
+                padding: "16px 20px", borderRadius: 12, textAlign: "center",
+                background: status === "win"
+                  ? "rgba(198,238,192,0.10)" : "rgba(238,192,198,0.09)",
+                border: `1.5px solid ${status === "win"
+                  ? "rgba(198,238,192,0.4)" : "rgba(238,192,198,0.35)"}`,
+                color: status === "win" ? "#c6eec0" : "#eec0c6",
+                fontSize: 14, lineHeight: 1.75,
+              }}
+            >
+              {message}
+
+              {status === "win" && levelIdx < LEVELS.length - 1 && (
+                <div style={{ marginTop: 14 }}>
+                  <button
+                    onClick={() => setLevelIdx(i => i + 1)}
+                    style={{
+                      padding: "8px 22px", borderRadius: 8,
+                      background: "rgba(198,238,192,0.2)",
+                      border: "1.5px solid rgba(198,238,192,0.5)",
+                      color: "#c6eec0", cursor: "pointer",
+                      fontSize: 13, fontWeight: 700,
+                    }}
+                  >
+                    Próximo Nível →
+                  </button>
+                </div>
+              )}
+
+              {status === "win" && levelIdx === LEVELS.length - 1 && (
+                <div style={{ marginTop: 10, fontSize: 12, color: "#90b890" }}>
+                  🎓 Você completou todos os níveis! Você já sabe pensar como um programador!
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Rodapé ── */}
+          <div style={{
+            marginTop: 40, fontSize: 11, color: "#333355",
+            letterSpacing: 2, textTransform: "uppercase",
+          }}>
+            Programação nas Escolas · GitHub Pages
+          </div>
+        </div>
+      );
+    }
+
+    /* ── Monta o app ─────────────────────────────────────────── */
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<LabirintoDeComandos />);
+  </script>
+</body>
+</html>
